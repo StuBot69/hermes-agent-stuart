@@ -6059,6 +6059,35 @@ class HermesCLI:
         else:
             _cprint("    (session only — add --global to persist)")
 
+    def _handle_route_command(self, cmd_original: str):
+        """Handle /route command — view/edit multi-model routing table.
+
+        Supports:
+          /route                    — show current routing table + health
+          /route show               — show current routing table + health
+          /route set <task> <model> — set routing for a task type
+          /route reset              — reset to config.yaml defaults
+          /route health             — show detailed health probe results
+          /route models [provider]  — list available models
+        """
+        from hermes_cli.config import load_config
+        from hermes_cli.route_command import handle_route_command
+
+        parts = cmd_original.split(None, 1)
+        args = parts[1].strip() if len(parts) > 1 else ""
+
+        try:
+            config = load_config()
+        except Exception:
+            config = {}
+
+        # Use cached router/health checker if available
+        router = getattr(self, "_task_router", None)
+        health = getattr(self, "_health_checker", None)
+
+        result = handle_route_command(args, config, task_router=router, health_checker=health)
+        _cprint(result)
+
     def _should_handle_model_command_inline(self, text: str, has_images: bool = False) -> bool:
         """Return True when /model should be handled immediately on the UI thread."""
         if not text or has_images or not _looks_like_slash_command(text):
@@ -6723,6 +6752,8 @@ class HermesCLI:
             self._handle_resume_command(cmd_original)
         elif canonical == "model":
             self._handle_model_switch(cmd_original)
+        elif canonical == "route":
+            self._handle_route_command(cmd_original)
         elif canonical == "gquota":
             self._handle_gquota_command(cmd_original)
 

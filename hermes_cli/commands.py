@@ -114,6 +114,9 @@ COMMAND_REGISTRY: list[CommandDef] = [
                cli_only=True),
     CommandDef("model", "Switch model for this session", "Configuration",
                aliases=("provider",), args_hint="[model] [--provider name] [--global]"),
+    CommandDef("route", "View and edit multi-model routing table", "Configuration",
+               args_hint="[show|set|reset|health|models]",
+               subcommands=("show", "set", "reset", "health", "models")),
     CommandDef("gquota", "Show Google Gemini Code Assist quota usage", "Info",
                cli_only=True),
 
