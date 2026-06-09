@@ -37,39 +37,97 @@ TASK_TYPES = ("coding", "planning", "reasoning", "validation", "execution", "oth
 
 # Ordered by specificity — first match wins within a category.
 # Each tuple: (pattern, task_type)
+# CRITICAL: Reasoning patterns MUST come before generic "other" patterns
+# to correctly classify "Explain how the TRON dashboard works" as reasoning
 _TASK_PATTERNS: List[Tuple[re.Pattern, str]] = [
     # Validation (check before coding — "review code" is validation, not coding)
-    (re.compile(r"\breview\b|\bvalidate\b|\baudit\b|\bverify\b|\binspect\b|\bscan\b|\blint\b|\bquality\b|\bcorrectness\b|\bsecurity\b|\bvulnerability\b|\bcheck\s+(the\s+)?(logs?|config|status|health)\b", re.IGNORECASE), "validation"),
-    # Execution (check before coding — "run tests" is execution)
-    (re.compile(r"\brun\b|\bexecute\b|\btrigger\b|\binvoke\b|\bstart\b|\blaunch\b|\bdeploy\b|\bbuild\b|\binstall\b|\bsetup\b|\bconfigure\b", re.IGNORECASE), "execution"),
-    # Coding
+    (re.compile(r"\breview\b|\bvalidate\b|\baudit\b|\bverify\b|\bscan\b|\blint\b|\bquality\b|\bcorrectness\b|\bsecurity\b|\bvulnerability\b|\bcheck\s+(the\s+)?(logs?|config|status|health)\b", re.IGNORECASE), "validation"),
+    # Execution — ONLY explicit action + object verbs (highly specific)
+    (re.compile(r"\b(run|execute|apply)\s+(this|the)\b", re.IGNORECASE), "execution"),
+    (re.compile(r"\b(apply|run|execute)\s+(the\s+)?(diff|command|script|workflow|patch|changes)\b", re.IGNORECASE), "execution"),
+    (re.compile(r"\b(carry out|perform)\s+this\b", re.IGNORECASE), "execution"),
+    (re.compile(r"\b(run the|execute the)\s+(script|command|workflow|pipeline|code)\b", re.IGNORECASE), "execution"),
+    # Coding — specific tech keywords (high precision)
     (re.compile(r"\btypescript\b|\bjavascript\b|\bpython\b|\brefactor\b|\bbug\b|\bfix\b|\bcompile\b|\bsyntax\b|\bimport\b|\bmodule\b|\bfunction\b|\bclass\b|\bmethod\b|\bapi\b|\bendpoint\b|\brepository\b|\bgit\b|\bcommit\b|\bmerge\b|\bpull request\b|\bpr\b", re.IGNORECASE), "coding"),
+    # Coding — "broken / not working / isn't working" combined with system context
+    (re.compile(r"\b(isn'?t|is not|doesn'?t|does not|didn'?t|did not|won'?t|will not|can'?t|cannot)\s+(work|running|working|functioning|loading|sending|routing)\b", re.IGNORECASE), "coding"),
+    (re.compile(r"\b(something|this|that|it)\s+(is|seems|appears?)\s+(broken|wrong|off|not working|failing|buggy)\b", re.IGNORECASE), "coding"),
+    # Coding — "get this to work" / "make this work"
+    (re.compile(r"\b(get|make|have)\s+(this|that|it|the)\s+(to\s+)?work\b", re.IGNORECASE), "coding"),
+    # Coding — "have a look" / "take a look" / "look at" + context
+    (re.compile(r"\b(have|take)\s+a\s+(look|peek|gander)\b", re.IGNORECASE), "coding"),
+    (re.compile(r"\b(look at|check|examine|inspect|debug|trace|investigate)\s+(the|this|that|my|our|your)\b", re.IGNORECASE), "coding"),
+    # Coding — "back to" + task references
+    (re.compile(r"\b(back|return|go back|get back)\s+to\s+(the|this|that|our|my)\b", re.IGNORECASE), "coding"),
+    # Coding — "let's" + action verb
+    (re.compile(r"\b(let'?s|let us)\s+(fix|change|update|modify|try|check|look|review|debug|test|run|build|create|add|implement|refactor)\b", re.IGNORECASE), "coding"),
+    # Coding — "i want" / "i need" / "can you" + action
+    (re.compile(r"\b(i (want|need|would like)|can you|could you|please)\s+(fix|change|update|modify|check|look|review|debug|test|run|build|create|add|implement|refactor|move|adjust|help)\b", re.IGNORECASE), "coding"),
+    # Coding — direct action requests
+    (re.compile(r"\b(fix|change|update|modify|move|adjust|check|look|review|debug|test|run|build|create|add|implement|refactor|remove|delete)\s+(the|this|that|my|our|your|it)\b", re.IGNORECASE), "coding"),
+    # Coding — file/path references
+    (re.compile(r"\b(in|at|from|to|inside)\s+(the\s+)?(file|folder|directory|path|codebase|repo|repository)\b", re.IGNORECASE), "coding"),
+    # Coding — routing / handoff / specialist references
+    (re.compile(r"\b(routing|handoff|hand off|send to|route to|laguna|specialist|classifier|middleware)\b", re.IGNORECASE), "coding"),
     # Planning
     (re.compile(r"\bplan\b|\barchitecture\b|\broadmap\b|\bdesign\b|\bpipeline\b|\bstrategy\b|\bapproach\b|\bproposal\b|\bblueprint\b|\boutline\b|\bstructure\b|\borganize\b|\blayout\b", re.IGNORECASE), "planning"),
-    # Reasoning
-    (re.compile(r"\bexplain\b|\bwhy\b|\banaly[sz]e\b|\bcompare\b|\btrade[- ]?off\b|\bpros and cons\b|\bevaluate\b|\bassess\b|\bthink about\b|\bconsider\b|\bdebate\b|\bargument\b|\bimplication\b|\bconsequence\b|\brationale\b|\breasoning\b", re.IGNORECASE), "reasoning"),
+    # Reasoning — MUST come before generic other patterns to correctly classify
+    (re.compile(r"\bexplain\b|\bwhy\b|\banaly[sz]e\b|\bcompare\b|\btrade[- ]?offs?\b|\bpros and cons\b|\bevaluate\b|\bassess\b|\bthink about\b|\bconsider\b|\bdebate\b|\bargument\b|\bimplication\b|\bconsequence\b|\brationale\b|\breasoning\b", re.IGNORECASE), "reasoning"),
     # "code" and "test" are ambiguous — only match if no other pattern hit
     (re.compile(r"\bcode\b|\btest\b", re.IGNORECASE), "coding"),
+    # Other — generic catch-all goes LAST
+    (re.compile(r"\b(look at|check|examine|inspect|investigate)\s+(the\s+)?(system|dashboard|factory|tron|grid|buildings|light cycles|canvas|scene|background|fullscreen|cpu|memory|gpu|ram)\b", re.IGNORECASE), "other"),
+    (re.compile(r"\b(dashboard|tron|factory|system)\b", re.IGNORECASE), "other"),
 ]
 
 # ── Default routing table (used when config.yaml has no routing section) ─────
 
 DEFAULT_ROUTING: Dict[str, str] = {
-    "coding": "qwen/qwen3-coder:free",
-    "planning": "openrouter/owl-alpha",
+    "coding": "poolside/laguna-m.1:free",
+    "planning": "z-ai/glm-4.5-air:free",
     "reasoning": "openrouter/owl-alpha",
-    "validation": "qwen2.5-7b-instruct",
-    "execution": "openrouter/owl-alpha",
+    "validation": "nvidia/nemotron-3-nano-30b-a3b:free",
+    "execution": "poolside/laguna-m.1:free",
     "other": "openrouter/owl-alpha",
 }
 
 DEFAULT_FALLBACKS: Dict[str, List[str]] = {
-    "coding": ["qwen/qwen3-next-80b-a3b-instruct:free", "qwen/qwen2.5-coder-72b:free"],
-    "planning": ["openrouter/owl-alpha", "inclusionai/ring-2.6-1t:free"],
-    "reasoning": ["qwen/qwen3-next-80b-a3b-instruct:free", "nvidia/nemotron-3-nano-30b-a3b:free"],
-    "validation": ["qwen2.5-7b-instruct"],
-    "execution": ["openrouter/owl-alpha"],
-    "other": ["openrouter/owl-alpha"],
+    "coding": [
+        "poolside/laguna-m.1:free",
+        "openai/gpt-oss-120b:free",
+        "poolside/laguna-xs.2:free",
+        "nvidia/nemotron-3-super-120b-a12b:free",
+        "openai/gpt-oss-120b:free",
+    ],
+    "planning": [
+        "z-ai/glm-4.5-air:free",
+        "deepseek/deepseek-v4-flash:free",
+        "nvidia/nemotron-3-super-120b-a12b:free",
+    ],
+    "reasoning": [
+        "openrouter/owl-alpha",
+        "arcee-ai/trinity-large-thinking:free",
+        "deepseek/deepseek-v4-flash:free",
+        "nvidia/nemotron-3-super-120b-a12b:free",
+        "openai/gpt-oss-120b:free",
+    ],
+    "validation": [
+        "nvidia/nemotron-3-nano-30b-a3b:free",
+        "openai/gpt-oss-120b:free",
+        "nvidia/nemotron-3-super-120b-a12b:free",
+    ],
+    "execution": [
+        "poolside/laguna-m.1:free",
+        "openai/gpt-oss-20b:free",
+        "nvidia/nemotron-3-super-120b-a12b:free",
+        "openai/gpt-oss-120b:free",
+    ],
+    "other": [
+        "openrouter/owl-alpha",
+        "deepseek/deepseek-v4-flash:free",
+        "nvidia/nemotron-3-super-120b-a12b:free",
+        "openai/gpt-oss-120b:free",
+    ],
 }
 
 

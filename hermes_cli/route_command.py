@@ -60,8 +60,9 @@ def _health_indicator(healthy: bool, latency_ms: float = 0.0) -> str:
 def handle_route_command(
     args: str,
     config: Dict[str, Any],
-    task_router: Any = None,  # TaskRouter instance (created if None)
-    health_checker: Any = None,  # ModelHealthChecker instance (created if None)
+    task_router: Any = None,
+    health_checker: Any = None,
+    manual_model_id: Optional[str] = None,  # For /route code|validate|plan|think
 ) -> str:
     """Handle /route command. Returns display string.
 
@@ -96,23 +97,130 @@ def handle_route_command(
         return _cmd_health(health_checker)
     elif subcommand == "models":
         return _cmd_models(parts[1:], config)
+    elif subcommand == "on":
+        return _cmd_on(config)
+    elif subcommand == "off":
+        return _cmd_off()
+    elif subcommand == "choose":
+        return _cmd_choose(parts[1:], task_router, config)
+    elif subcommand in ("code", "validate", "plan", "think"):
+        # Manual Mode direct routing: /route code, /route validate, etc.
+        return _cmd_manual_route(subcommand, task_router, config)
     else:
         return (
             f"Unknown subcommand: {subcommand}\n"
-            "Usage: /route [show|set|reset|health|models]"
+            "Usage: /route [show|set|reset|health|models|on|off|choose|code|validate|plan|think]"
         )
 
 
+def _cmd_on(config: Dict[str, Any]) -> str:
+    """Enable Automatic Mode: autonomous task-based model routing."""
+    try:
+        from agent.routing_middleware import enable_automatic_mode
+        result = enable_automatic_mode(config)
+        return result
+    except Exception as e:
+        return f"✗ Error enabling Automatic Mode: {e}"
+
+
+def _cmd_off() -> str:
+    """Disable routing, return to Manual Mode."""
+    try:
+        from agent.routing_middleware import disable_automatic_mode
+        result = disable_automatic_mode()
+        return result
+    except Exception as e:
+        return f"✗ Error disabling routing: {e}"
+
+
+def _cmd_choose(args: List[str], task_router, config: Dict[str, Any]) -> str:
+    """
+    Enable Manual Mode: disable all autonomous routing.
+    User must explicitly route with /route code|validate|plan|think.
+    """
+    try:
+        from agent.routing_middleware import disable_automatic_mode
+        result = disable_automatic_mode()
+        return result
+    except Exception as e:
+        return f"✗ Error enabling Manual Mode: {e}"
+
+
+# Manual Mode: task type → default model mapping
+_MANUAL_TASK_MODEL: Dict[str, str] = {
+    "coding": "poolside/laguna-m.1:free",
+    "validation": "nvidia/nemotron-3-nano-30b-a3b:free",
+    "planning": "z-ai/glm-4.5-air:free",
+    "reasoning": "openrouter/owl-alpha",
+}
+
+# Manual Mode: task type → display label
+_MANUAL_TASK_LABEL: Dict[str, str] = {
+    "coding": "Code → Laguna",
+    "validation": "Validate → Nemotron",
+    "planning": "Plan → GLM",
+    "reasoning": "Think → OWL",
+}
+
+
+def _cmd_manual_route(command: str, task_router, config: Dict[str, Any]) -> str:
+    """
+    Handle Manual Mode explicit routing: /route code|validate|plan|think.
+    Only routes if Manual Mode is active.
+    """
+    from agent.routing_middleware import _is_manual, notify_routing_failure
+
+    # Guard: only allow explicit routing in Manual Mode
+    if not _is_manual():
+        return "⚠ Manual routing commands require Manual Mode. Use /route choose first, or /route on for Automatic Mode."
+
+    task_type = _MANUAL_TASK_MODEL.get(command)
+    if not task_router:
+        try:
+            from agent.task_router import TaskRouter
+            task_router = TaskRouter(config=config)
+        except Exception as e:
+            return f"✗ Error creating router: {e}"
+
+    if command not in _MANUAL_TASK_MODEL:
+        notify_routing_failure(f"Unknown manual command: {command}")
+        return f"✗ Unknown manual command: {command}"
+
+    model_id = _MANUAL_TASK_MODEL[command]
+    label = _MANUAL_TASK_LABEL[command]
+
+    # Guard: if the resolved model is unhealthy, notify and refuse
+    from agent.routing_middleware import _router as _mw_router, get_routing_status
+    try:
+        task_router.set_routing(command, model_id)
+        return f"✓ Manual routing: {label}"
+    except Exception as e:
+        failure_msg = f"Requested model did not accept the task. No routing performed."
+        notify_routing_failure(failure_msg)
+        return f"✗ {failure_msg} ({e})"
+
+
 def _cmd_show(task_router, health_checker) -> str:
-    """Show current routing table with health status."""
+    """Show current routing table with health status and mode."""
     table = task_router.get_routing_table()
     routing = table["routing"]
     fallbacks = table["fallbacks"]
     health = table["health"]
 
+    # Get dual-mode state
+    mode_label = "unknown"
+    try:
+        from agent.routing_middleware import get_routing_mode
+        mode_info = get_routing_mode()
+        mode_label = mode_info.get("mode_label", "unknown")
+    except Exception:
+        pass
+
     lines = []
     lines.append("╔══════════════════════════════════════════════════════════════╗")
     lines.append("║                    MODEL ROUTING TABLE                       ║")
+    lines.append("╠══════════════════════════════════════════════════════════════╣")
+    lines.append(f"║  Mode: {mode_label.upper():<53}║")
     lines.append("╠══════════════════════════════════════════════════════════════╣")
 
     # Primary routing
@@ -160,7 +268,7 @@ def _cmd_show(task_router, health_checker) -> str:
 
     lines.append("╚══════════════════════════════════════════════════════════════╝")
     lines.append("")
-    lines.append("Commands: /route set <task> <model> | /route reset | /route health | /route models")
+    lines.append("Commands: /route on | /route choose | /route code|validate|plan|think | /route show | /route set | /route reset | /route health | /route models")
 
     return "\n".join(lines)
 
